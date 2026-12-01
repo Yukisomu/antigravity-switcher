@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>Antigravity switcher</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Custom Title Bar -->
+    <header class="titlebar">
+      <div class="brand">
+        <img src="../../build/icon.png" alt="AGY" class="brand-icon" />
+        <span class="brand-title">Antigravity switcher</span>
+        <span class="offline-pill" title="已从代码层与内核层双重阻断一切外网连接">
+          <span class="pulse"></span>100% 零联网 · DPAPI 加密
+        </span>
+      </div>
+      <div class="win-controls">
+        <button id="btn-settings" class="icon-btn" title="设置">⚙</button>
+        <button id="btn-min" class="icon-btn" title="最小化">─</button>
+        <button id="btn-close" class="icon-btn close" title="关闭">✕</button>
+      </div>
+    </header>
+
+    <!-- Main Body -->
+    <main class="content">
+      <!-- Current Active Banner -->
+      <section class="status-card">
+        <div class="status-left">
+          <div class="status-label">当前系统登录态（Windows 凭据库）</div>
+          <div id="current-account-text" class="status-value">检测中...</div>
+        </div>
+        <div class="status-actions">
+          <button id="btn-toggle-mask" class="btn ghost small">显示完整邮箱</button>
+          <button id="btn-capture" class="btn primary">＋ 采集当前账号</button>
+        </div>
+      </section>
+
+      <!-- Legacy Migration Banner (auto-hidden once imported or unavailable) -->
+      <section id="legacy-banner" class="legacy-banner hidden">
+        <div class="legacy-info">
+          <strong>发现本地旧版账号库（.antigravity_tools）</strong>
+          <p id="legacy-desc">检测到可离线导入的历史账号，一键迁入 DPAPI 加密库后即可卸载 agy-switch。</p>
+        </div>
+        <button id="btn-import-legacy" class="btn accent">一键离线导入</button>
+      </section>
+
+      <!-- Accounts Grid -->
+      <section class="section-head">
+        <h2>本地账号槽位 <span id="account-count" class="count-badge">0</span></h2>
+        <button id="btn-refresh" class="btn ghost small">刷新状态</button>
+      </section>
+
+      <section id="accounts-list" class="accounts-grid">
+        <!-- Cards rendered dynamically -->
+      </section>
+
+      <div id="empty-state" class="empty-state hidden">
+        <div class="empty-title">还没有本地账号快照</div>
+        <p>请先在原版 Antigravity 中完成登录，再点击右上角「采集当前账号」将其加密存档。</p>
+      </div>
+    </main>
+
+    <!-- Footer Bar -->
+    <footer class="footer">
+      <div id="footer-status" class="footer-status">就绪 · 仅读写本地凭据与状态文件</div>
+      <div class="footer-actions">
+        <button id="btn-rollback" class="btn ghost small hidden" title="还原上一次切号前的凭据与状态">↺ 一键回滚上次切换</button>
+        <button id="btn-open-dir" class="btn ghost small">打开数据目录</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Modal: Capture / Rename -->
+  <div id="modal-overlay" class="modal-overlay hidden">
+    <div class="modal">
+      <h3 id="modal-title">采集当前账号</h3>
+      <p id="modal-desc" class="modal-desc"></p>
+      <input id="modal-input" type="text" class="text-input" placeholder="输入备注名（如：主力 Pro / 备用号）" />
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn ghost">取消</button>
+        <button id="modal-confirm" class="btn primary">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Settings -->
+  <div id="settings-overlay" class="modal-overlay hidden">
+    <div class="modal modal-wide">
+      <h3>Antigravity switcher 设置</h3>
+      <div class="form-group">
+        <label>Antigravity.exe 路径（留空自动探测）</label>
+        <div class="input-row">
+          <input id="cfg-exe" type="text" class="text-input" placeholder="自动探测中..." />
+          <button id="btn-pick-exe" class="btn ghost small">浏览</button>
+        </div>
+        <div id="cfg-exe-hint" class="field-hint"></div>
+      </div>
+
+      <label class="toggle-row">
+        <div>
+          <div class="toggle-title">自动携带 Dashboard CDP 调试参数</div>
+          <div class="toggle-sub">启动时注入 --remote-debugging-port=0 --remote-debugging-address=127.0.0.1</div>
+        </div>
+        <input id="cfg-cdp" type="checkbox" />
+      </label>
+
+      <label class="toggle-row">
+        <div>
+          <div class="toggle-title">同步切换 antigravity_state.pbtxt 状态文件</div>
+          <div class="toggle-sub">切号前自动备份当前状态并还原目标账号快照</div>
+        </div>
+        <input id="cfg-pbtxt" type="checkbox" />
+      </label>
+
+      <label class="toggle-row">
+        <div>
+          <div class="toggle-title">切号前自动保存回滚快照</div>
+          <div class="toggle-sub">异常时可通过底部「一键回滚」恢复切号前凭据</div>
+        </div>
+        <input id="cfg-rollback" type="checkbox" />
+      </label>
+
+      <div class="modal-actions">
+        <button id="settings-cancel" class="btn ghost">取消</button>
+        <button id="settings-save" class="btn primary">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Busy Overlay -->
+  <div id="busy-overlay" class="busy-overlay hidden">
+    <div class="busy-card">
+      <div class="spinner"></div>
+      <div id="busy-text" class="busy-text">正在执行本地切号...</div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
