@@ -10,7 +10,7 @@ function showToast(msg, isError = false) {
   t.classList.toggle('error', isError);
   t.classList.remove('hidden');
   clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => t.classList.add('hidden'), 3200);
+  showToast._timer = setTimeout(() => t.classList.add('hidden'), isError ? 5000 : 3200);
 }
 
 function setBusy(visible, text = '正在执行本地切号...') {
@@ -138,8 +138,13 @@ async function refresh() {
     const overview = await window.api.getOverview();
     render(overview);
   } catch (err) {
-    showToast(`加载失败：${err.message}`, true);
+    showToast(`加载失败：${formatIpcError(err)}`, true);
   }
+}
+
+function formatIpcError(err) {
+  const raw = err?.message ? String(err.message) : String(err || '未知错误');
+  return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
 }
 
 async function handleSwitch(acc) {
@@ -150,7 +155,7 @@ async function handleSwitch(acc) {
     el('footer-status').textContent = `已切换至 ${acc.label}（原版客户端已带参重启）`;
     showToast(`已切换至「${acc.label}」`);
   } catch (err) {
-    showToast(`切号失败：${err.message}`, true);
+    showToast(`切号失败：${formatIpcError(err)}`, true);
   } finally {
     setBusy(false);
   }
@@ -178,7 +183,7 @@ async function handleDelete(acc) {
     render(res.overview);
     showToast(`已移除槽位「${acc.label}」`);
   } catch (err) {
-    showToast(`删除失败：${err.message}`, true);
+    showToast(`删除失败：${formatIpcError(err)}`, true);
   }
 }
 
@@ -229,7 +234,7 @@ function bindEvents() {
       render(res.overview);
       showToast(`已成功导入 ${res.imported.length} 个账号（纯本地迁移）`);
     } catch (err) {
-      showToast(`导入失败：${err.message}`, true);
+      showToast(`导入失败：${formatIpcError(err)}`, true);
     } finally {
       setBusy(false);
     }
@@ -243,7 +248,7 @@ function bindEvents() {
       render(res.overview);
       showToast('已回滚至切换前状态');
     } catch (err) {
-      showToast(`回滚失败：${err.message}`, true);
+      showToast(`回滚失败：${formatIpcError(err)}`, true);
     } finally {
       setBusy(false);
     }
@@ -259,7 +264,7 @@ function bindEvents() {
       try {
         await cb(val);
       } catch (err) {
-        showToast(err.message, true);
+        showToast(formatIpcError(err), true);
       }
     }
   });
@@ -286,7 +291,7 @@ function bindEvents() {
       el('settings-overlay').classList.add('hidden');
       showToast('设置已保存');
     } catch (err) {
-      showToast(`保存失败：${err.message}`, true);
+      showToast(`保存失败：${formatIpcError(err)}`, true);
     }
   });
 

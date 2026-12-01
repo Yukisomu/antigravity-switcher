@@ -118,7 +118,7 @@ Build outputs are placed in `dist/`:
 
 ## Usage
 
-1. **Install & Launch**: Download and run `Antigravity_switcher_Setup_v1.0.0.exe` from [Releases](https://github.com/Yukisomu/antigravity-switcher/releases/latest).
+1. **Install & Launch**: Download and run the latest `Antigravity_switcher_Setup_v<version>.exe` from [Releases](https://github.com/Yukisomu/antigravity-switcher/releases/latest).
 2. **Add Accounts**:
    - **Capture Current Account (Recommended)**: Sign in normally in the official Antigravity Desktop app, then click **+ Capture Current Account** in the top-right corner and give it a label.
    - **Legacy Migration**: If `%USERPROFILE%\.antigravity_tools\accounts\` exists on your machine, a banner will appear automatically for one-click offline encrypted import.

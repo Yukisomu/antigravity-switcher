@@ -11,17 +11,22 @@ const importer = require('./core/importer');
 
 let mainWindow = null;
 
-// Enforce strict single instance
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
-  app.quit();
-} else {
-  app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
+const isCliMode =
+  process.argv.includes('--switch') || process.argv.includes('--self-test-import');
+
+// Enforce strict single instance for GUI mode only (CLI relies on file-based switch.lock)
+if (!isCliMode) {
+  const gotLock = app.requestSingleInstanceLock();
+  if (!gotLock) {
+    app.quit();
+  } else {
+    app.on('second-instance', () => {
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+      }
+    });
+  }
 }
 
 function enforceZeroNetworkPolicy() {

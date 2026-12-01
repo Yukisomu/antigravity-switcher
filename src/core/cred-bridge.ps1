@@ -11,7 +11,8 @@ $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-Add-Type -Language CSharp -TypeDefinition @'
+if ($Action -eq 'read' -or $Action -eq 'write') {
+    Add-Type -Language CSharp -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -107,6 +108,7 @@ public static class WinCredBridge
     }
 }
 '@
+}
 
 try {
     if ($Action -eq 'read') {

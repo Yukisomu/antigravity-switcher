@@ -44,14 +44,35 @@ function ensureDirs() {
   }
 }
 
-function encryptText(plainText) {
-  const out = execFileSync(
-    getShell(),
-    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BRIDGE_SCRIPT, '-Action', 'protect'],
-    { input: plainText, encoding: 'utf8', timeout: 15000, windowsHide: true }
-  ).trim();
+function runBridge(action, inputText, fallbackErr = 'Windows 凭据桥接调用失败') {
+  const opts = { encoding: 'utf8', timeout: 15000, windowsHide: true };
+  if (inputText !== undefined) opts.input = inputText;
+  let out = '';
+  try {
+    out = execFileSync(
+      getShell(),
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BRIDGE_SCRIPT, '-Action', action],
+      opts
+    ).trim();
+  } catch (err) {
+    const rawOut = (err && err.stdout ? String(err.stdout) : '').trim();
+    if (rawOut) {
+      let parsedErr = null;
+      try {
+        const parsed = JSON.parse(rawOut);
+        if (parsed && parsed.error) parsedErr = parsed.error;
+      } catch {}
+      if (parsedErr) throw new Error(parsedErr);
+    }
+    throw new Error(err?.message || fallbackErr);
+  }
   const parsed = JSON.parse(out);
-  if (!parsed.ok) throw new Error(parsed.error || 'Windows DPAPI 加密失败');
+  if (!parsed.ok) throw new Error(parsed.error || fallbackErr);
+  return parsed;
+}
+
+function encryptText(plainText) {
+  const parsed = runBridge('protect', plainText, 'Windows DPAPI 加密失败');
   return `dpapi:${parsed.data}`;
 }
 
@@ -60,13 +81,7 @@ function decryptText(cipherStr) {
     throw new Error('该账号槽位为旧版密钥格式，请点击「一键离线导入」或重新「采集当前账号」刷新。');
   }
   const b64 = cipherStr.slice(6);
-  const out = execFileSync(
-    getShell(),
-    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BRIDGE_SCRIPT, '-Action', 'unprotect'],
-    { input: b64, encoding: 'utf8', timeout: 15000, windowsHide: true }
-  ).trim();
-  const parsed = JSON.parse(out);
-  if (!parsed.ok) throw new Error(parsed.error || 'Windows DPAPI 解密失败');
+  const parsed = runBridge('unprotect', b64, 'Windows DPAPI 解密失败');
   return parsed.data;
 }
 
@@ -300,6 +315,8 @@ function isAllZeroBuffer(buf) {
 module.exports = {
   DATA_DIR,
   LOCK_FILE,
+  getShell,
+  runBridge,
   ensureDirs,
   loadConfig,
   saveConfig,

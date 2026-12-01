@@ -118,7 +118,7 @@ npm run build:win
 
 ## 使用指南
 
-1. **安装并启动**：前往 [Releases 页面](https://github.com/Yukisomu/antigravity-switcher/releases/latest) 下载运行 `Antigravity_switcher_Setup_v1.0.0.exe` 完成安装并打开软件。
+1. **安装并启动**：前往 [Releases 页面](https://github.com/Yukisomu/antigravity-switcher/releases/latest) 下载运行最新版 `Antigravity_switcher_Setup_v<version>.exe` 完成安装并打开软件。
 2. **录入账号**：
    - **新账号采集（推荐）**：先在原版 Antigravity Desktop 中正常登录，再点击本软件右上角 **「＋ 采集当前账号」** 输入备注名即可加密存档。
    - **历史账号迁移**：如本机存在 `%USERPROFILE%\.antigravity_tools\accounts\`，软件会自动展示顶部迁移提示，点击 **「一键离线导入」** 即可纯本地导入并加密。
