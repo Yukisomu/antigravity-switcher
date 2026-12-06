@@ -3,6 +3,7 @@ const path = require('path');
 const os = require('os');
 const { execFile, spawn } = require('child_process');
 const vault = require('./vault');
+const quota = require('./quota');
 
 const STATE_PBTXT_PATH = path.join(os.homedir(), '.gemini', 'antigravity', 'antigravity_state.pbtxt');
 
@@ -221,17 +222,28 @@ function getCurrentSystemStatus() {
   return { loggedIn: true, email, fingerprint };
 }
 
-function captureCurrentAccount(label) {
+async function syncCurrentAccountQuota(options = {}) {
+  const cur = getCurrentSystemStatus();
+  if (!cur.loggedIn) return null;
+  const liveQuota = await quota.readLiveQuota(options);
+  if (!liveQuota) return null;
+  vault.updateQuotaByIdentity({ email: cur.email, fingerprint: cur.fingerprint }, liveQuota);
+  return liveQuota;
+}
+
+async function captureCurrentAccount(label) {
   const credStr = readSystemCredential();
   if (!credStr) {
     throw new Error('当前 Windows 凭据库中未检测到 Antigravity 登录态，请先在原版 Antigravity 中完成登录。');
   }
   const stateBuf = readCurrentStatePbtxt();
+  const liveQuota = await quota.readLiveQuota({ timeoutMs: 2500 });
   return vault.upsertAccount({
     label,
     credJsonStr: credStr,
     source: 'capture',
-    statePbtxtBuf: stateBuf
+    statePbtxtBuf: stateBuf,
+    quota: liveQuota
   });
 }
 
@@ -243,6 +255,9 @@ async function switchToAccount(accountId, onProgress = () => {}) {
       throw new Error('未找到 Antigravity.exe，请在设置中手动指定路径。');
     }
     const target = vault.getAccountCredential(accountId);
+
+    onProgress('正在记录当前账号剩余额度与重置时间...');
+    const preSwitchQuota = await quota.readLiveQuota({ timeoutMs: 3000 });
 
     onProgress('正在优雅关闭 Antigravity 进程...');
     const closeInfo = await closeAntigravityGracefully(5000);
@@ -256,7 +271,7 @@ async function switchToAccount(accountId, onProgress = () => {}) {
       if (config.autoBackupBeforeSwitch) {
         vault.saveRollbackSnapshot(currentCred, currentState);
       }
-      // Write back latest refreshed token to currently active slot if it exists in vault
+      // Write back latest refreshed token & recorded quota to currently active slot if it exists in vault
       const curEmail = vault.extractEmailFromCredJson(currentCred);
       const curFp = vault.fingerprintCred(currentCred);
       const all = vault.listAccounts();
@@ -266,7 +281,8 @@ async function switchToAccount(accountId, onProgress = () => {}) {
           label: matched.label,
           credJsonStr: currentCred,
           source: matched.source,
-          statePbtxtBuf: currentState
+          statePbtxtBuf: currentState,
+          quota: preSwitchQuota
         });
       }
     }
@@ -288,6 +304,7 @@ async function switchToAccount(accountId, onProgress = () => {}) {
     return {
       ok: true,
       account: vault.listAccounts().find((a) => a.id === accountId),
+      recordedQuota: Boolean(preSwitchQuota),
       closeInfo,
       launchInfo
     };
@@ -330,6 +347,7 @@ module.exports = {
   getAntigravityPids,
   readSystemCredential,
   getCurrentSystemStatus,
+  syncCurrentAccountQuota,
   captureCurrentAccount,
   switchToAccount,
   rollbackLastSwitch

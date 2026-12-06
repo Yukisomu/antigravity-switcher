@@ -171,7 +171,8 @@ function toPublicAccount(acc) {
     createdAt: acc.createdAt,
     updatedAt: acc.updatedAt,
     lastSwitchedAt: acc.lastSwitchedAt || null,
-    hasStateBackup: fs.existsSync(statePath)
+    hasStateBackup: fs.existsSync(statePath),
+    quota: acc.quota || null
   };
 }
 
@@ -180,7 +181,11 @@ function listAccounts() {
   return vault.accounts.map(toPublicAccount);
 }
 
-function upsertAccount({ label, credJsonStr, source = 'capture', statePbtxtBuf = null }) {
+function isValidQuotaSnapshot(quota) {
+  return Boolean(quota && Array.isArray(quota.groups) && quota.groups.length > 0);
+}
+
+function upsertAccount({ label, credJsonStr, source = 'capture', statePbtxtBuf = null, quota = null }) {
   const vault = loadVaultRaw();
   const email = extractEmailFromCredJson(credJsonStr);
   const fp = fingerprintCred(credJsonStr);
@@ -192,6 +197,7 @@ function upsertAccount({ label, credJsonStr, source = 'capture', statePbtxtBuf =
     existing.fingerprint = fp;
     if (email) existing.email = email;
     if (label && label.trim()) existing.label = label.trim();
+    if (isValidQuotaSnapshot(quota)) existing.quota = quota;
     existing.updatedAt = now;
   } else {
     existing = {
@@ -203,7 +209,8 @@ function upsertAccount({ label, credJsonStr, source = 'capture', statePbtxtBuf =
       credEnc: encryptText(credJsonStr),
       createdAt: now,
       updatedAt: now,
-      lastSwitchedAt: null
+      lastSwitchedAt: null,
+      quota: isValidQuotaSnapshot(quota) ? quota : null
     };
     vault.accounts.push(existing);
   }
@@ -214,6 +221,17 @@ function upsertAccount({ label, credJsonStr, source = 'capture', statePbtxtBuf =
 
   saveVaultRaw(vault);
   return toPublicAccount(existing);
+}
+
+function updateQuotaByIdentity({ email, fingerprint }, quota) {
+  if (!isValidQuotaSnapshot(quota)) return null;
+  const vault = loadVaultRaw();
+  const acc = vault.accounts.find((a) => (email && a.email === email) || (fingerprint && a.fingerprint === fingerprint));
+  if (!acc) return null;
+  acc.quota = quota;
+  acc.updatedAt = new Date().toISOString();
+  saveVaultRaw(vault);
+  return toPublicAccount(acc);
 }
 
 function getAccountCredential(id) {
@@ -326,6 +344,7 @@ module.exports = {
   renameAccount,
   deleteAccount,
   markSwitched,
+  updateQuotaByIdentity,
   saveRollbackSnapshot,
   getRollbackInfo,
   loadRollbackSnapshot,

@@ -26,6 +26,118 @@ function formatTime(iso) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function formatShortDateTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const isTomorrow =
+    d.getFullYear() === tomorrow.getFullYear() &&
+    d.getMonth() === tomorrow.getMonth() &&
+    d.getDate() === tomorrow.getDate();
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (sameDay) return `今天 ${hm}`;
+  if (isTomorrow) return `明天 ${hm}`;
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
+}
+
+function formatCountdown(msDiff) {
+  if (msDiff <= 0) return '已重置';
+  const totalMin = Math.floor(msDiff / 60000);
+  if (totalMin < 1) return '<1分钟后';
+  const days = Math.floor(totalMin / (60 * 24));
+  const hours = Math.floor((totalMin % (60 * 24)) / 60);
+  const mins = totalMin % 60;
+  if (days >= 1) return hours > 0 ? `${days}天${hours}小时后` : `${days}天后`;
+  if (hours >= 1) return mins > 0 ? `${hours}小时${mins}分后` : `${hours}小时后`;
+  return `${mins}分钟后`;
+}
+
+function formatPct(pct) {
+  if (typeof pct !== 'number' || !Number.isFinite(pct)) return '--';
+  const rounded = Math.round(pct * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
+}
+
+function renderQuotaBucket(winLabel, bucket, nowMs) {
+  if (!bucket) return '';
+  const resetMs = bucket.resetAt ? new Date(bucket.resetAt).getTime() : null;
+  const hasValidReset = Number.isFinite(resetMs);
+  const isReset = hasValidReset && resetMs <= nowMs;
+  const displayPct = isReset ? 100 : Math.max(0, Math.min(100, Number(bucket.remainingPct) || 0));
+  const levelClass = displayPct >= 50 ? 'high' : displayPct >= 20 ? 'mid' : 'low';
+
+  let resetText = '满额';
+  let resetClass = 'quota-reset muted';
+  let titleText = `${winLabel} 剩余 ${formatPct(displayPct)}`;
+
+  if (isReset) {
+    resetText = '已重置';
+    resetClass = 'quota-reset ready';
+    titleText = `已超过重置时间（${formatTime(bucket.resetAt)}），当前应已恢复满额`;
+  } else if (hasValidReset) {
+    resetText = `${formatShortDateTime(bucket.resetAt)} 重置`;
+    resetClass = 'quota-reset';
+    titleText = `重置时间：${formatTime(bucket.resetAt)}（约 ${formatCountdown(resetMs - nowMs)}重置）`;
+  }
+
+  return `
+    <div class="quota-bucket" title="${escapeHtml(titleText)}">
+      <div class="quota-bucket-top">
+        <span class="quota-win">${escapeHtml(winLabel)}</span>
+        <span class="quota-pct ${levelClass}">${formatPct(displayPct)}</span>
+      </div>
+      <div class="quota-bar-track">
+        <div class="quota-bar-fill ${levelClass}" style="width: ${displayPct}%"></div>
+      </div>
+      <div class="${resetClass}">${escapeHtml(resetText)}</div>
+    </div>
+  `;
+}
+
+function renderQuotaPanel(acc) {
+  const q = acc.quota;
+  if (!q || !Array.isArray(q.groups) || q.groups.length === 0) {
+    return `<div class="card-quota empty">暂无配额记录（切号或刷新时自动记录）</div>`;
+  }
+  const nowMs = Date.now();
+  const recordedText = q.recordedAt ? `记录于 ${formatShortDateTime(q.recordedAt)}` : '';
+  const groupsHtml = q.groups
+    .map((g) => {
+      const fiveHtml = renderQuotaBucket('5小时', g.fiveHour, nowMs);
+      const weekHtml = renderQuotaBucket('1周', g.weekly, nowMs);
+      if (!fiveHtml && !weekHtml) return '';
+      return `
+        <div class="quota-group">
+          <div class="quota-group-name">${escapeHtml(g.name || 'Models')}</div>
+          <div class="quota-buckets">${fiveHtml}${weekHtml}</div>
+        </div>
+      `;
+    })
+    .filter(Boolean)
+    .join('');
+
+  if (!groupsHtml) {
+    return `<div class="card-quota empty">暂无配额记录（切号或刷新时自动记录）</div>`;
+  }
+
+  return `
+    <div class="card-quota">
+      <div class="quota-header">
+        <span>剩余额度与充值时间</span>
+        <span class="quota-recorded" title="${escapeHtml(formatTime(q.recordedAt))}">${escapeHtml(recordedText)}</span>
+      </div>
+      <div class="quota-groups">${groupsHtml}</div>
+    </div>
+  `;
+}
+
 function render(overview) {
   state = overview;
   const { accounts, current, legacy, rollback } = overview;
@@ -91,6 +203,7 @@ function render(overview) {
         <span class="meta-chip">${stateChip}</span>
         <span class="meta-chip">上次切换：${formatTime(acc.lastSwitchedAt)}</span>
       </div>
+      ${renderQuotaPanel(acc)}
       <div class="card-actions">
         <button class="btn ${isActive ? 'ghost' : 'primary'} small btn-switch" ${isActive ? 'disabled' : ''}>
           ${isActive ? '当前已激活' : '切换到此账号'}
@@ -152,8 +265,9 @@ async function handleSwitch(acc) {
   try {
     const res = await window.api.switchAccount(acc.id);
     render(res.overview);
-    el('footer-status').textContent = `已切换至 ${acc.label}（原版客户端已带参重启）`;
-    showToast(`已切换至「${acc.label}」`);
+    const quotaNote = res.recordedQuota ? ' · 已记录旧号配额' : '';
+    el('footer-status').textContent = `已切换至 ${acc.label}（原版客户端已带参重启${quotaNote}）`;
+    showToast(`已切换至「${acc.label}」${res.recordedQuota ? '（已记录旧号配额）' : ''}`);
   } catch (err) {
     showToast(`切号失败：${formatIpcError(err)}`, true);
   } finally {
@@ -302,3 +416,6 @@ function bindEvents() {
 
 bindEvents();
 refresh();
+setInterval(() => {
+  if (state && !document.hidden) render(state);
+}, 60000);

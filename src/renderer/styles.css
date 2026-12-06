@@ -272,6 +272,145 @@ body {
   border-radius: 6px;
 }
 
+/* Quota Panel inside Account Card */
+.card-quota {
+  background: rgba(9, 13, 22, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 9px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.card-quota.empty {
+  font-size: 11.5px;
+  color: var(--muted);
+  text-align: center;
+  padding: 8px 10px;
+  border-style: dashed;
+}
+
+.quota-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.quota-recorded {
+  font-size: 10.5px;
+  color: #6e7b96;
+}
+
+.quota-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.quota-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quota-group-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: #c7d2fe;
+  letter-spacing: 0.2px;
+}
+
+.quota-buckets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.quota-bucket {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 7px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quota-bucket-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.quota-win {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.quota-pct {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-pct.high {
+  color: #34d399;
+}
+
+.quota-pct.mid {
+  color: #fbbf24;
+}
+
+.quota-pct.low {
+  color: #f87171;
+}
+
+.quota-bar-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.quota-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.quota-bar-fill.high {
+  background: linear-gradient(90deg, #10b981, #34d399);
+}
+
+.quota-bar-fill.mid {
+  background: linear-gradient(90deg, #d97706, #fbbf24);
+}
+
+.quota-bar-fill.low {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+.quota-reset {
+  font-size: 10.5px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quota-reset.ready {
+  color: #34d399;
+  font-weight: 600;
+}
+
+.quota-reset.muted {
+  color: #64748b;
+}
+
 .card-actions {
   display: flex;
   align-items: center;

@@ -43,10 +43,10 @@ function enforceZeroNetworkPolicy() {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 780,
-    height: 600,
-    minWidth: 680,
-    minHeight: 520,
+    width: 820,
+    height: 660,
+    minWidth: 700,
+    minHeight: 540,
     frame: false,
     backgroundColor: '#0c0f16',
     title: 'Antigravity switcher',
@@ -95,10 +95,13 @@ function registerIpc() {
     if (mainWindow) mainWindow.close();
   });
 
-  ipcMain.handle('app:overview', () => buildOverview());
+  ipcMain.handle('app:overview', async () => {
+    await switcher.syncCurrentAccountQuota({ timeoutMs: 2000 });
+    return buildOverview();
+  });
 
-  ipcMain.handle('account:capture', (_evt, label) => {
-    const saved = switcher.captureCurrentAccount(label);
+  ipcMain.handle('account:capture', async (_evt, label) => {
+    const saved = await switcher.captureCurrentAccount(label);
     return { saved, overview: buildOverview() };
   });
 
