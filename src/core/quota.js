@@ -4,6 +4,18 @@ const os = require('os');
 const http = require('http');
 
 const MAX_JSON_BYTES = 1024 * 1024;
+const DAEMON_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'daemon');
+
+function isPidAlive(pid) {
+  const num = Number(pid);
+  if (!Number.isInteger(num) || num <= 0) return false;
+  try {
+    process.kill(num, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
 
 function getJsonLocal(port, resource, timeoutMs = 1500) {
   return new Promise((resolve, reject) => {
@@ -18,6 +30,10 @@ function getJsonLocal(port, resource, timeoutMs = 1500) {
           }
         });
         res.on('end', () => {
+          if (res.statusCode && res.statusCode >= 400) {
+            reject(new Error(`本地调试端点返回 HTTP ${res.statusCode}`));
+            return;
+          }
           try {
             resolve(JSON.parse(data));
           } catch {
@@ -29,6 +45,92 @@ function getJsonLocal(port, resource, timeoutMs = 1500) {
     req.on('timeout', () => req.destroy(new Error('本地调试端点超时')));
     req.on('error', reject);
   });
+}
+
+function postJsonLocal(port, resource, payloadObj, extraHeaders = {}, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(payloadObj || {});
+    const bodyBytes = Buffer.byteLength(body, 'utf8');
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: resource,
+        method: 'POST',
+        timeout: timeoutMs,
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': bodyBytes,
+          ...extraHeaders
+        }
+      },
+      (res) => {
+        let data = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          data += chunk;
+          if (data.length > MAX_JSON_BYTES) {
+            req.destroy(new Error('响应体过大'));
+          }
+        });
+        res.on('end', () => {
+          if (res.statusCode && res.statusCode >= 400) {
+            reject(new Error(`本地配额 RPC 返回 HTTP ${res.statusCode}`));
+            return;
+          }
+          try {
+            resolve(JSON.parse(data));
+          } catch {
+            reject(new Error('本地配额 RPC 返回无效 JSON'));
+          }
+        });
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error('本地配额 RPC 超时')));
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+function discoverDaemonCandidates() {
+  if (!fs.existsSync(DAEMON_DIR)) return [];
+  let names = [];
+  try {
+    names = fs.readdirSync(DAEMON_DIR).filter((name) => name.endsWith('.json'));
+  } catch {
+    return [];
+  }
+
+  const candidates = [];
+  for (const name of names) {
+    const fullPath = path.join(DAEMON_DIR, name);
+    try {
+      const stat = fs.statSync(fullPath);
+      const raw = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+      const pid = Number(raw?.pid);
+      const httpPort = Number(raw?.httpPort);
+      const csrfToken = typeof raw?.csrfToken === 'string' ? raw.csrfToken.trim() : '';
+      if (!Number.isInteger(httpPort) || httpPort < 1 || httpPort > 65535) continue;
+      if (!csrfToken) continue;
+      if (!isPidAlive(pid)) continue;
+      candidates.push({
+        name,
+        pid,
+        httpPort,
+        csrfToken,
+        isHub: /^hub_\d+\.json$/i.test(name),
+        mtimeMs: stat.mtimeMs || 0
+      });
+    } catch {
+      // Ignore corrupted or transient discovery files
+    }
+  }
+
+  candidates.sort((a, b) => {
+    if (a.isHub !== b.isHub) return a.isHub ? -1 : 1;
+    return b.mtimeMs - a.mtimeMs;
+  });
+  return candidates;
 }
 
 async function discoverLocalHost(timeoutMs = 1500) {
@@ -132,7 +234,15 @@ function evalInLocalCdp(wsUrl, expression, timeoutMs = 3000) {
   });
 }
 
-function parseResetIso(secondsRaw, nanosRaw) {
+function parseResetIso(resetTimeRaw, secondsRaw, nanosRaw) {
+  if (typeof resetTimeRaw === 'string' && resetTimeRaw.trim()) {
+    const d = new Date(resetTimeRaw.trim());
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  }
+  if (resetTimeRaw && typeof resetTimeRaw === 'object') {
+    secondsRaw = resetTimeRaw.seconds ?? secondsRaw;
+    nanosRaw = resetTimeRaw.nanos ?? nanosRaw;
+  }
   if (secondsRaw == null || secondsRaw === '') return null;
   const sec = Number(secondsRaw);
   if (!Number.isFinite(sec) || sec <= 0) return null;
@@ -140,6 +250,23 @@ function parseResetIso(secondsRaw, nanosRaw) {
   const ms = sec * 1000 + (Number.isFinite(nanos) ? Math.floor(nanos / 1e6) : 0);
   const d = new Date(ms);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+function extractRemainingFraction(bucket) {
+  if (!bucket || bucket.disabled) return null;
+  if (typeof bucket.remainingFraction === 'number') {
+    return bucket.remainingFraction;
+  }
+  if (typeof bucket.remainingFraction === 'string' && bucket.remainingFraction.trim() !== '') {
+    return Number(bucket.remainingFraction);
+  }
+  if (bucket.remainingCase === 'remainingFraction') {
+    return Number(bucket.remainingValue);
+  }
+  if (bucket.remaining && bucket.remaining.case === 'remainingFraction') {
+    return Number(bucket.remaining.value);
+  }
+  return null;
 }
 
 function normalizeQuotaGroups(rawGroups) {
@@ -165,13 +292,11 @@ function normalizeQuotaGroups(rawGroups) {
     let weekly = null;
 
     for (const b of g.buckets) {
-      if (!b || b.disabled) continue;
-      if (b.remainingCase !== 'remainingFraction') continue;
-      const v = Number(b.remainingValue);
-      if (!Number.isFinite(v) || v < 0 || v > 1) continue;
+      const v = extractRemainingFraction(b);
+      if (v == null || !Number.isFinite(v) || v < 0 || v > 1) continue;
 
       const pct = Math.round(v * 1000) / 10;
-      const resetAt = parseResetIso(b.resetSeconds, b.resetNanos);
+      const resetAt = parseResetIso(b.resetTime, b.resetSeconds, b.resetNanos);
       const entry = { remainingPct: pct, resetAt };
 
       const win = String(b.window || '').toLowerCase();
@@ -241,24 +366,96 @@ function buildHostQuotaExpr(forceRefresh) {
   })()`;
 }
 
-async function readLiveQuota({ timeoutMs = 3000, forceRefresh = false } = {}) {
-  try {
-    const host = await discoverLocalHost(Math.min(1500, timeoutMs));
-    if (!host) return null;
-    const raw = await evalInLocalCdp(host.wsUrl, buildHostQuotaExpr(forceRefresh), timeoutMs);
-    if (!raw || !raw.ok) return null;
-    const groups = normalizeQuotaGroups(raw.groups);
-    if (groups.length === 0) return null;
-    return {
-      recordedAt: new Date().toISOString(),
-      groups
-    };
-  } catch {
-    return null;
+async function readLiveQuotaViaDaemonRpc({ timeoutMs = 3000, forceRefresh = false } = {}) {
+  const candidates = discoverDaemonCandidates();
+  if (candidates.length === 0) {
+    return { quota: null, source: null, reason: '未检测到运行中的 Antigravity 本地服务' };
   }
+
+  const deadline = Date.now() + Math.max(1200, timeoutMs);
+  let lastReason = '本地配额 RPC 无响应';
+  for (const cand of candidates) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 200) break;
+    const perCallTimeout = Math.min(remaining, Math.max(1200, Math.min(2500, timeoutMs)));
+    try {
+      const resp = await postJsonLocal(
+        cand.httpPort,
+        '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary',
+        forceRefresh ? { forceRefresh: true } : {},
+        {
+          'x-codeium-csrf-token': cand.csrfToken,
+          'Connect-Protocol-Version': '1'
+        },
+        perCallTimeout
+      );
+      const rawGroups = resp?.response?.groups || resp?.groups || [];
+      const groups = normalizeQuotaGroups(rawGroups);
+      if (groups.length > 0) {
+        return {
+          quota: {
+            recordedAt: new Date().toISOString(),
+            groups
+          },
+          source: 'rpc',
+          reason: null
+        };
+      }
+      lastReason = '本地配额接口未返回有效配额分组';
+    } catch (err) {
+      lastReason = err?.message || '本地配额 RPC 调用失败';
+    }
+  }
+
+  return { quota: null, source: null, reason: lastReason };
+}
+
+async function readLiveQuotaViaCdp({ timeoutMs = 2500, forceRefresh = false } = {}) {
+  try {
+    const host = await discoverLocalHost(Math.min(1200, timeoutMs));
+    if (!host) return { quota: null, source: null, reason: '未检测到 Antigravity 调试端口' };
+    const raw = await evalInLocalCdp(host.wsUrl, buildHostQuotaExpr(forceRefresh), timeoutMs);
+    if (!raw || !raw.ok) {
+      return { quota: null, source: null, reason: '页面内未找到配额服务句柄' };
+    }
+    const groups = normalizeQuotaGroups(raw.groups);
+    if (groups.length === 0) {
+      return { quota: null, source: null, reason: 'CDP 配额分组为空' };
+    }
+    return {
+      quota: {
+        recordedAt: new Date().toISOString(),
+        groups
+      },
+      source: 'cdp',
+      reason: null
+    };
+  } catch (err) {
+    return { quota: null, source: null, reason: err?.message || 'CDP 配额查询失败' };
+  }
+}
+
+async function readLiveQuotaDetailed({ timeoutMs = 3000, forceRefresh = false } = {}) {
+  const rpcRes = await readLiveQuotaViaDaemonRpc({ timeoutMs, forceRefresh });
+  if (rpcRes.quota) return rpcRes;
+
+  const cdpRes = await readLiveQuotaViaCdp({ timeoutMs: Math.min(2500, timeoutMs), forceRefresh });
+  if (cdpRes.quota) return cdpRes;
+
+  return {
+    quota: null,
+    source: null,
+    reason: rpcRes.reason || cdpRes.reason || '未能读取实时配额'
+  };
+}
+
+async function readLiveQuota(options = {}) {
+  const res = await readLiveQuotaDetailed(options);
+  return res.quota;
 }
 
 module.exports = {
   readLiveQuota,
+  readLiveQuotaDetailed,
   normalizeQuotaGroups
 };

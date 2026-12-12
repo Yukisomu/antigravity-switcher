@@ -1,11 +1,20 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const http = require('http');
 const { execFile, spawn } = require('child_process');
 const vault = require('./vault');
 const quota = require('./quota');
 
 const STATE_PBTXT_PATH = path.join(os.homedir(), '.gemini', 'antigravity', 'antigravity_state.pbtxt');
+const DEVTOOLS_PORT_PATH = path.join(
+  process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+  'Antigravity',
+  'DevToolsActivePort'
+);
+const THEME_LITE_ROOT = path.join(os.homedir(), '.gemini', 'antigravity', 'theme-patch-lite');
+const THEME_LITE_DAEMON = path.join(THEME_LITE_ROOT, 'core', 'daemon.mjs');
+const THEME_LITE_PID_FILE = path.join(THEME_LITE_ROOT, '.cache', 'daemon.pid');
 
 function readSystemCredential() {
   const parsed = vault.runBridge('read', undefined, '读取系统凭据失败');
@@ -161,6 +170,145 @@ async function closeAntigravityGracefully(timeoutMs = 5000) {
   );
 }
 
+function clearStaleDevToolsActivePort() {
+  try {
+    if (fs.existsSync(DEVTOOLS_PORT_PATH)) {
+      fs.unlinkSync(DEVTOOLS_PORT_PATH);
+    }
+  } catch {}
+}
+
+function isPidAlive(pid) {
+  const num = Number(pid);
+  if (!Number.isInteger(num) || num <= 0) return false;
+  try {
+    process.kill(num, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
+
+function resolveNodeExe() {
+  const candidates = [
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe'),
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'nodejs', 'node.exe')
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return 'node';
+}
+
+function fetchLocalCdpTargets(port, timeoutMs = 1200) {
+  return new Promise((resolve) => {
+    const req = http.get(
+      { hostname: '127.0.0.1', port, path: '/json/list', timeout: timeoutMs },
+      (res) => {
+        let data = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          data += chunk;
+          if (data.length > 1024 * 1024) req.destroy();
+        });
+        res.on('end', () => {
+          try {
+            const list = JSON.parse(data);
+            resolve(Array.isArray(list) ? list : null);
+          } catch {
+            resolve(null);
+          }
+        });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(null);
+    });
+    req.on('error', () => resolve(null));
+  });
+}
+
+async function waitForInjectableCdpPage(timeoutMs = 12000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      if (fs.existsSync(DEVTOOLS_PORT_PATH)) {
+        const firstLine = fs.readFileSync(DEVTOOLS_PORT_PATH, 'utf8').split(/\r?\n/)[0];
+        const port = Number(String(firstLine || '').trim());
+        if (Number.isInteger(port) && port > 0 && port < 65536) {
+          const targets = await fetchLocalCdpTargets(port, 1000);
+          if (
+            Array.isArray(targets) &&
+            targets.some(
+              (t) =>
+                t &&
+                t.type === 'page' &&
+                t.webSocketDebuggerUrl &&
+                /^(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/|vscode-file:\/\/)/i.test(t.url || '')
+            )
+          ) {
+            return port;
+          }
+        }
+      }
+    } catch {}
+    await sleep(350);
+  }
+  return null;
+}
+
+function ensureThemeDaemonRunning(nodeExe) {
+  try {
+    if (fs.existsSync(THEME_LITE_PID_FILE)) {
+      const pid = Number.parseInt(fs.readFileSync(THEME_LITE_PID_FILE, 'utf8').trim(), 10);
+      if (isPidAlive(pid)) return true;
+    }
+  } catch {}
+  try {
+    const daemonChild = spawn(
+      nodeExe,
+      [THEME_LITE_DAEMON, '--keep-alive', '--root', THEME_LITE_ROOT],
+      {
+        cwd: THEME_LITE_ROOT,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      }
+    );
+    daemonChild.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureThemePluginSynced(config, onProgress = () => {}) {
+  if (!config.enableCdpArgs || !fs.existsSync(THEME_LITE_DAEMON)) {
+    return null;
+  }
+  const nodeExe = resolveNodeExe();
+  ensureThemeDaemonRunning(nodeExe);
+
+  onProgress('正在等待客户端就绪并同步美化插件...');
+  const readyPort = await waitForInjectableCdpPage(12000);
+  if (!readyPort) return false;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { stdout } = await execFileAsync(
+        nodeExe,
+        [THEME_LITE_DAEMON, '--once', '--root', THEME_LITE_ROOT, '--json'],
+        { cwd: THEME_LITE_ROOT, encoding: 'utf8', timeout: 8000 }
+      );
+      const parsed = JSON.parse(String(stdout || '{}'));
+      if (parsed && parsed.ok) return true;
+    } catch {}
+    if (attempt === 0) await sleep(700);
+  }
+  return false;
+}
+
 function launchAntigravity(config) {
   const exe = detectAntigravityExe(config.antigravityExe);
   if (!exe) {
@@ -175,6 +323,7 @@ function launchAntigravity(config) {
   }
 
   const child = spawn(exe, args, {
+    cwd: path.dirname(exe),
     detached: true,
     stdio: 'ignore',
     windowsHide: false
@@ -223,12 +372,43 @@ function getCurrentSystemStatus() {
 }
 
 async function syncCurrentAccountQuota(options = {}) {
-  const cur = getCurrentSystemStatus();
-  if (!cur.loggedIn) return null;
-  const liveQuota = await quota.readLiveQuota(options);
-  if (!liveQuota) return null;
-  vault.updateQuotaByIdentity({ email: cur.email, fingerprint: cur.fingerprint }, liveQuota);
-  return liveQuota;
+  const cur = options.current || getCurrentSystemStatus();
+  if (!cur.loggedIn) {
+    return { ok: false, loggedIn: false, unmatched: false, source: null, reason: '未检测到登录态', quota: null };
+  }
+  const res = await quota.readLiveQuotaDetailed({
+    timeoutMs: options.timeoutMs ?? 3000,
+    forceRefresh: Boolean(options.forceRefresh)
+  });
+  if (!res.quota) {
+    return {
+      ok: false,
+      loggedIn: true,
+      unmatched: false,
+      source: null,
+      reason: res.reason || '未能读取实时配额',
+      quota: null
+    };
+  }
+  const updated = vault.updateQuotaByIdentity({ email: cur.email, fingerprint: cur.fingerprint }, res.quota);
+  if (!updated) {
+    return {
+      ok: false,
+      loggedIn: true,
+      unmatched: true,
+      source: res.source,
+      reason: '当前账号尚未存档',
+      quota: res.quota
+    };
+  }
+  return {
+    ok: true,
+    loggedIn: true,
+    unmatched: false,
+    source: res.source,
+    reason: null,
+    quota: res.quota
+  };
 }
 
 async function captureCurrentAccount(label) {
@@ -299,12 +479,15 @@ async function switchToAccount(accountId, onProgress = () => {}) {
     vault.markSwitched(accountId);
 
     onProgress('正在拉起原版 Antigravity...');
+    clearStaleDevToolsActivePort();
     const launchInfo = launchAntigravity(config);
+    const themeSynced = await ensureThemePluginSynced(config, onProgress);
 
     return {
       ok: true,
       account: vault.listAccounts().find((a) => a.id === accountId),
       recordedQuota: Boolean(preSwitchQuota),
+      themeSynced,
       closeInfo,
       launchInfo
     };
@@ -334,8 +517,10 @@ async function rollbackLastSwitch(onProgress = () => {}) {
     }
 
     onProgress('正在重新拉起原版 Antigravity...');
+    clearStaleDevToolsActivePort();
     const launchInfo = launchAntigravity(config);
-    return { ok: true, launchInfo };
+    const themeSynced = await ensureThemePluginSynced(config, onProgress);
+    return { ok: true, themeSynced, launchInfo };
   } finally {
     releaseLock();
   }

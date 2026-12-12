@@ -1,6 +1,7 @@
 let state = null;
 let showFullEmail = false;
 let modalCallback = null;
+let isRefreshing = false;
 
 const el = (id) => document.getElementById(id);
 
@@ -246,12 +247,48 @@ function closeTextModal() {
   modalCallback = null;
 }
 
-async function refresh() {
+function formatClockTime(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+async function refresh({ manual = false } = {}) {
+  if (isRefreshing) return;
+  isRefreshing = true;
+  const btn = el('btn-refresh');
+  if (manual && btn) {
+    btn.disabled = true;
+    btn.textContent = '刷新中...';
+  }
   try {
-    const overview = await window.api.getOverview();
+    const overview = await window.api.getOverview({ forceRefresh: manual });
     render(overview);
+    if (manual) {
+      const nowText = formatClockTime();
+      const qs = overview.quotaSync;
+      if (!overview.current?.loggedIn) {
+        el('footer-status').textContent = `已刷新 (${nowText}) · 未检测到 Antigravity 登录态`;
+        showToast('已刷新状态（未检测到 Antigravity 登录态）');
+      } else if (qs?.ok) {
+        el('footer-status').textContent = `已刷新 (${nowText}) · 已同步最新实时配额`;
+        showToast('已刷新状态 · 已同步最新配额');
+      } else if (qs?.unmatched) {
+        el('footer-status').textContent = `已刷新 (${nowText}) · 当前账号尚未存档`;
+        showToast('已刷新状态（当前账号尚未存档，可点击右上角采集）');
+      } else {
+        const reason = qs?.reason || '客户端未运行或尚未就绪';
+        el('footer-status').textContent = `已刷新 (${nowText}) · 未获取到实时配额（${reason}）`;
+        showToast(`已刷新状态 · 未获取到实时配额（${reason}）`, true);
+      }
+    }
   } catch (err) {
     showToast(`加载失败：${formatIpcError(err)}`, true);
+  } finally {
+    isRefreshing = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '刷新状态';
+    }
   }
 }
 
@@ -266,8 +303,9 @@ async function handleSwitch(acc) {
     const res = await window.api.switchAccount(acc.id);
     render(res.overview);
     const quotaNote = res.recordedQuota ? ' · 已记录旧号配额' : '';
-    el('footer-status').textContent = `已切换至 ${acc.label}（原版客户端已带参重启${quotaNote}）`;
-    showToast(`已切换至「${acc.label}」${res.recordedQuota ? '（已记录旧号配额）' : ''}`);
+    const themeNote = res.themeSynced === true ? ' · 已同步美化插件' : '';
+    el('footer-status').textContent = `已切换至 ${acc.label}（原版客户端已带参重启${quotaNote}${themeNote}）`;
+    showToast(`已切换至「${acc.label}」${quotaNote}${themeNote}`);
   } catch (err) {
     showToast(`切号失败：${formatIpcError(err)}`, true);
   } finally {
@@ -316,7 +354,7 @@ function openSettings() {
 function bindEvents() {
   el('btn-min').addEventListener('click', () => window.api.minimize());
   el('btn-close').addEventListener('click', () => window.api.close());
-  el('btn-refresh').addEventListener('click', () => refresh());
+  el('btn-refresh').addEventListener('click', () => refresh({ manual: true }));
   el('btn-open-dir').addEventListener('click', () => window.api.openDataDir());
   el('btn-settings').addEventListener('click', openSettings);
 

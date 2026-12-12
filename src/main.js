@@ -68,9 +68,9 @@ function sendProgress(text) {
   }
 }
 
-function buildOverview() {
+function buildOverview(currentStatus = null) {
   const accounts = vault.listAccounts();
-  const current = switcher.getCurrentSystemStatus();
+  const current = currentStatus || switcher.getCurrentSystemStatus();
   const config = vault.loadConfig();
   const detectedExe = switcher.detectAntigravityExe(config.antigravityExe);
   const legacy = importer.detectLegacyAccounts();
@@ -95,9 +95,18 @@ function registerIpc() {
     if (mainWindow) mainWindow.close();
   });
 
-  ipcMain.handle('app:overview', async () => {
-    await switcher.syncCurrentAccountQuota({ timeoutMs: 2000 });
-    return buildOverview();
+  ipcMain.handle('app:overview', async (_evt, options = {}) => {
+    const forceRefresh = Boolean(options && options.forceRefresh);
+    const current = switcher.getCurrentSystemStatus();
+    const quotaSync = await switcher.syncCurrentAccountQuota({
+      timeoutMs: forceRefresh ? 5000 : 3000,
+      forceRefresh,
+      current
+    });
+    return {
+      ...buildOverview(current),
+      quotaSync
+    };
   });
 
   ipcMain.handle('account:capture', async (_evt, label) => {

@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   minimize: () => ipcRenderer.invoke('win:minimize'),
   close: () => ipcRenderer.invoke('win:close'),
-  getOverview: () => ipcRenderer.invoke('app:overview'),
+  getOverview: (options) => ipcRenderer.invoke('app:overview', options),
   captureAccount: (label) => ipcRenderer.invoke('account:capture', label),
   importLegacy: () => ipcRenderer.invoke('account:importLegacy'),
   renameAccount: (id, newLabel) => ipcRenderer.invoke('account:rename', id, newLabel),

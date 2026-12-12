@@ -1,6 +1,6 @@
 {
   "name": "antigravity-switcher",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "纯本地零联网 Antigravity 桌面端账号切换器 (Antigravity switcher)",
   "author": "Yukisomu",
   "main": "src/main.js",
