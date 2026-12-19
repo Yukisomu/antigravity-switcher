@@ -196,6 +196,7 @@ function upsertAccount({ label, credJsonStr, source = 'capture', statePbtxtBuf =
     existing.credEnc = encryptText(credJsonStr);
     existing.fingerprint = fp;
     if (email) existing.email = email;
+    if (source && (source === 'capture' || !existing.source)) existing.source = source;
     if (label && label.trim()) existing.label = label.trim();
     if (isValidQuotaSnapshot(quota)) existing.quota = quota;
     existing.updatedAt = now;
