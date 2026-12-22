@@ -34,11 +34,13 @@ function importFromLegacyTools(currentSystemCredStr = null) {
   // If current system credential exists, prefer matching exact writer_id / auth_method
   let defaultAuthMethod = 'consumer';
   let currentEmail = '';
+  let defaultUnified = true;
   if (currentSystemCredStr) {
     try {
       const parsed = JSON.parse(currentSystemCredStr);
       if (parsed.auth_method) defaultAuthMethod = parsed.auth_method;
       currentEmail = (parsed.id_token_email || '').trim().toLowerCase();
+      if (typeof parsed.unified === 'boolean') defaultUnified = parsed.unified;
     } catch {}
   }
 
@@ -80,7 +82,8 @@ function importFromLegacyTools(currentSystemCredStr = null) {
           },
           auth_method: defaultAuthMethod,
           id_token_email: email,
-          writer_id: writerId
+          writer_id: writerId,
+          ...(defaultUnified ? { unified: true } : {})
         };
         credJsonStr = JSON.stringify(desktopCred);
       }

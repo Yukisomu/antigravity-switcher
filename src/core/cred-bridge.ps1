@@ -3,8 +3,8 @@ param(
     [ValidateSet('read', 'write', 'protect', 'unprotect')]
     [string]$Action,
 
-    [string]$TargetName = 'gemini:antigravity',
-    [string]$UserName = 'antigravity'
+    [string]$TargetName = '',
+    [string]$UserName = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -111,12 +111,39 @@ public static class WinCredBridge
 }
 
 try {
+    $KnownTargets = @(
+        @{ TargetName = 'gemini:antigravity-unified'; UserName = 'antigravity-unified' },
+        @{ TargetName = 'gemini:antigravity'; UserName = 'antigravity' }
+    )
+
     if ($Action -eq 'read') {
-        $val = [WinCredBridge]::ReadGenericUtf8($TargetName)
-        if ($null -eq $val) {
-            Write-Output '{"ok":true,"found":false,"payload":null}'
+        $foundTarget = $null
+        $foundUser = $null
+        $val = $null
+
+        if (-not [string]::IsNullOrWhiteSpace($TargetName)) {
+            $val = [WinCredBridge]::ReadGenericUtf8($TargetName)
+            if ($null -ne $val) {
+                $foundTarget = $TargetName
+                $matched = $KnownTargets | Where-Object { $_.TargetName -eq $TargetName } | Select-Object -First 1
+                $foundUser = if (-not [string]::IsNullOrWhiteSpace($UserName)) { $UserName } elseif ($matched) { $matched.UserName } else { '' }
+            }
         } else {
-            $res = @{ ok = $true; found = $true; payload = $val } | ConvertTo-Json -Compress -Depth 4
+            foreach ($entry in $KnownTargets) {
+                $candidate = [WinCredBridge]::ReadGenericUtf8($entry.TargetName)
+                if ($null -ne $candidate -and -not [string]::IsNullOrWhiteSpace($candidate)) {
+                    $val = $candidate
+                    $foundTarget = $entry.TargetName
+                    $foundUser = $entry.UserName
+                    break
+                }
+            }
+        }
+
+        if ($null -eq $val) {
+            Write-Output '{"ok":true,"found":false,"targetName":null,"userName":null,"payload":null}'
+        } else {
+            $res = @{ ok = $true; found = $true; targetName = $foundTarget; userName = $foundUser; payload = $val } | ConvertTo-Json -Compress -Depth 4
             Write-Output $res
         }
     } elseif ($Action -eq 'write') {
@@ -124,8 +151,12 @@ try {
         if ([string]::IsNullOrWhiteSpace($stdinText)) {
             throw 'Empty credential payload on stdin.'
         }
-        [WinCredBridge]::WriteGenericUtf8($TargetName, $UserName, $stdinText)
-        Write-Output '{"ok":true}'
+        $writeTarget = if (-not [string]::IsNullOrWhiteSpace($TargetName)) { $TargetName } else { 'gemini:antigravity-unified' }
+        $matched = $KnownTargets | Where-Object { $_.TargetName -eq $writeTarget } | Select-Object -First 1
+        $writeUser = if (-not [string]::IsNullOrWhiteSpace($UserName)) { $UserName } elseif ($matched) { $matched.UserName } else { 'antigravity-unified' }
+        [WinCredBridge]::WriteGenericUtf8($writeTarget, $writeUser, $stdinText)
+        $res = @{ ok = $true; targetName = $writeTarget; userName = $writeUser } | ConvertTo-Json -Compress
+        Write-Output $res
     } elseif ($Action -eq 'protect') {
         Add-Type -AssemblyName System.Security
         $stdinText = [Console]::In.ReadToEnd()

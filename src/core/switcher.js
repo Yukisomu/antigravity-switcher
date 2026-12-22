@@ -16,13 +16,48 @@ const THEME_LITE_ROOT = path.join(os.homedir(), '.gemini', 'antigravity', 'theme
 const THEME_LITE_DAEMON = path.join(THEME_LITE_ROOT, 'core', 'daemon.mjs');
 const THEME_LITE_PID_FILE = path.join(THEME_LITE_ROOT, '.cache', 'daemon.pid');
 
-function readSystemCredential() {
+const UNIFIED_CRED_TARGET = 'gemini:antigravity-unified';
+const UNIFIED_CRED_USER = 'antigravity-unified';
+const LEGACY_CRED_TARGET = 'gemini:antigravity';
+const LEGACY_CRED_USER = 'antigravity';
+
+function readSystemCredentialDetailed() {
   const parsed = vault.runBridge('read', undefined, '读取系统凭据失败');
-  return parsed.found ? parsed.payload : null;
+  if (!parsed.found || !parsed.payload) return null;
+  return {
+    payload: parsed.payload,
+    targetName: parsed.targetName || UNIFIED_CRED_TARGET,
+    userName: parsed.userName || (parsed.targetName === LEGACY_CRED_TARGET ? LEGACY_CRED_USER : UNIFIED_CRED_USER)
+  };
 }
 
-function writeSystemCredential(payloadUtf8) {
-  vault.runBridge('write', payloadUtf8, '写入系统凭据失败');
+function readSystemCredential() {
+  const info = readSystemCredentialDetailed();
+  return info ? info.payload : null;
+}
+
+function normalizeCredentialPayloadForTarget(payloadUtf8, targetName) {
+  if (targetName !== UNIFIED_CRED_TARGET) return payloadUtf8;
+  try {
+    const parsed = JSON.parse(payloadUtf8);
+    if (parsed && typeof parsed === 'object' && parsed.unified !== true) {
+      parsed.unified = true;
+      return JSON.stringify(parsed);
+    }
+  } catch {}
+  return payloadUtf8;
+}
+
+function writeSystemCredential(payloadUtf8, targetName = UNIFIED_CRED_TARGET) {
+  const resolvedTarget = targetName || UNIFIED_CRED_TARGET;
+  const resolvedUser = resolvedTarget === LEGACY_CRED_TARGET ? LEGACY_CRED_USER : UNIFIED_CRED_USER;
+  const normalizedPayload = normalizeCredentialPayloadForTarget(payloadUtf8, resolvedTarget);
+  vault.runBridge(
+    'write',
+    normalizedPayload,
+    '写入系统凭据失败',
+    ['-TargetName', resolvedTarget, '-UserName', resolvedUser]
+  );
   return true;
 }
 
@@ -443,7 +478,9 @@ async function switchToAccount(accountId, onProgress = () => {}) {
     const closeInfo = await closeAntigravityGracefully(5000);
 
     onProgress('正在同步当前账号最新凭据并生成回滚点...');
-    const currentCred = readSystemCredential();
+    const currentCredInfo = readSystemCredentialDetailed();
+    const currentCred = currentCredInfo ? currentCredInfo.payload : null;
+    const writeTargetName = currentCredInfo ? currentCredInfo.targetName : UNIFIED_CRED_TARGET;
     const currentState = readCurrentStatePbtxt();
 
     if (currentCred) {
@@ -468,7 +505,7 @@ async function switchToAccount(accountId, onProgress = () => {}) {
     }
 
     onProgress('正在写入目标账号本地凭据...');
-    writeSystemCredential(target.credJsonStr);
+    writeSystemCredential(target.credJsonStr, writeTargetName);
 
     if (config.syncStatePbtxt && fs.existsSync(target.statePath)) {
       onProgress('正在还原目标账号本地状态文件...');
@@ -509,7 +546,9 @@ async function rollbackLastSwitch(onProgress = () => {}) {
     await closeAntigravityGracefully(5000);
 
     onProgress('正在还原切换前凭据快照...');
-    writeSystemCredential(snap.credJsonStr);
+    const currentCredInfo = readSystemCredentialDetailed();
+    const writeTargetName = currentCredInfo ? currentCredInfo.targetName : UNIFIED_CRED_TARGET;
+    writeSystemCredential(snap.credJsonStr, writeTargetName);
 
     if (config.syncStatePbtxt && snap.stateBuf) {
       onProgress('正在还原切换前状态文件...');
@@ -531,6 +570,7 @@ module.exports = {
   detectAntigravityExe,
   getAntigravityPids,
   readSystemCredential,
+  readSystemCredentialDetailed,
   getCurrentSystemStatus,
   syncCurrentAccountQuota,
   captureCurrentAccount,

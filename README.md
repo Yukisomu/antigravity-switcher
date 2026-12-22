@@ -27,7 +27,7 @@
   2. Automatically saves the **currently active account's** latest system credential back to its slot before switching, preventing `refresh_token` rotation loss.
   3. Writes an encrypted `last_before_switch` rollback snapshot for one-click recovery from the bottom bar if anything goes wrong.
   4. Gracefully requests `Antigravity.exe` to exit, then cleanly terminates lingering processes on timeout.
-  5. Writes the `gemini:antigravity` Windows credential via Win32 `advapi32.dll` (`CredWriteW`) and restores the matching `antigravity_state.pbtxt`.
+  5. Writes the `gemini:antigravity-unified` (with automatic fallback to legacy `gemini:antigravity`) Windows credential via Win32 `advapi32.dll` (`CredWriteW`) and restores the matching `antigravity_state.pbtxt`.
   6. Relaunches the unmodified official `Antigravity.exe`.
 - **Native Dashboard / CDP Debugging Support**
   - Automatically passes `--remote-debugging-port=0 --remote-debugging-address=127.0.0.1` when relaunching Antigravity (toggleable in Settings) so local extensions and dashboards reconnect seamlessly after switching.

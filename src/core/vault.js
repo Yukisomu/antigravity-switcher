@@ -44,14 +44,14 @@ function ensureDirs() {
   }
 }
 
-function runBridge(action, inputText, fallbackErr = 'Windows 凭据桥接调用失败') {
+function runBridge(action, inputText, fallbackErr = 'Windows 凭据桥接调用失败', extraArgs = []) {
   const opts = { encoding: 'utf8', timeout: 15000, windowsHide: true };
   if (inputText !== undefined) opts.input = inputText;
   let out = '';
   try {
     out = execFileSync(
       getShell(),
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BRIDGE_SCRIPT, '-Action', action],
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BRIDGE_SCRIPT, '-Action', action, ...extraArgs],
       opts
     ).trim();
   } catch (err) {

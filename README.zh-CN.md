@@ -27,7 +27,7 @@
   2. 切号前自动将**当前活跃账号**的最新系统凭据回存至对应槽位，防止 `refresh_token` 滚动失效；
   3. 自动落盘 `last_before_switch` 加密回滚快照，异常时可在界面底部一键恢复；
   4. 优雅通知 `Antigravity.exe` 退出，超时后精准清理残留进程；
-  5. 通过 Win32 `advapi32.dll`（`CredWriteW`）写入 `gemini:antigravity` 系统凭据并同步还原 `antigravity_state.pbtxt`；
+  5. 通过 Win32 `advapi32.dll`（`CredWriteW`）写入 `gemini:antigravity-unified`（兼容自动回退旧版 `gemini:antigravity`）系统凭据并同步还原 `antigravity_state.pbtxt`；
   6. 自动拉起未修改的原版 `Antigravity.exe`。
 - **原生兼容 Dashboard / CDP 调试端口**
   - 默认在重启原版客户端时注入 `--remote-debugging-port=0 --remote-debugging-address=127.0.0.1`（可在设置中自由开关），确保本地扩展或仪表盘切号后无缝重连。
